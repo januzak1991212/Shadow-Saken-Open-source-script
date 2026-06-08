@@ -1,0 +1,972 @@
+--[[
+    ShadowSaken Hub v2.0
+    Full Featured - Mobile & PC Friendly
+    Source: Goonsaken Hub by NumanTF3
+]]
+
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+
+local Window = Rayfield:CreateWindow({
+   Name = "ShadowSaken Hub v2.0",
+   LoadingTitle = "ShadowSaken Hub",
+   LoadingSubtitle = "Full Featured Edition",
+   ConfigurationSaving = {
+      Enabled = false,
+   },
+   KeySystem = false
+})
+
+-- ========================================
+-- SERVICES
+-- ========================================
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TeleportService = game:GetService("TeleportService")
+local Workspace = game:GetService("Workspace")
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+-- ========================================
+-- VARIABLES
+-- ========================================
+local loopgen = false
+local infinitestamina = false
+local timeforonegen = 2.5
+local timebetweenpuzzles = 3
+local AntiSlow = false
+local isInvisible = false
+local animTrack = nil
+local invisRunning = false
+local aimbotConnection = nil
+local timeAhead = 0.2
+local hitboxEnabled = false
+local MaxRange = 120
+local voidRushEnabled = false
+local isOverrideActive = false
+local voidRushConnection = nil
+local ORIGINAL_DASH_SPEED = 60
+local autoRejoin = false
+local rejoinConnection = nil
+local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local Humanoid = Character:WaitForChild("Humanoid")
+local HumanoidRootPart = Character:WaitForChild("HumanoidRootPart")
+
+-- Update character on respawn
+LocalPlayer.CharacterAdded:Connect(function(char)
+    Character = char
+    Humanoid = char:WaitForChild("Humanoid")
+    HumanoidRootPart = char:WaitForChild("HumanoidRootPart")
+end)
+
+-- ========================================
+-- AUTO GENERATOR (Goonsaken Hub Source)
+-- ========================================
+local function fireproximityprompt(Obj, Amount, Skip)
+    if Obj.ClassName == "ProximityPrompt" then
+        Amount = Amount or 1
+        local PromptTime = Obj.HoldDuration
+        if Skip then Obj.HoldDuration = 0 end
+        for i = 1, Amount do
+            Obj:InputHoldBegin()
+            if not Skip then wait(Obj.HoldDuration) end
+            Obj:InputHoldEnd()
+        end
+        Obj.HoldDuration = PromptTime
+    end
+end
+
+local function triggerNearestGenerator()
+    while loopgen do
+        task.wait(timeforonegen + math.random() * 0.5)
+        local MapFolder = workspace:FindFirstChild("Map")
+            and workspace.Map:FindFirstChild("Ingame")
+            and workspace.Map.Ingame:FindFirstChild("Map")
+        if MapFolder then
+            local closestGenerator, closestDistance = nil, math.huge
+            local char = LocalPlayer.Character
+            if not char or not char:FindFirstChild("HumanoidRootPart") then task.wait(1) continue end
+            local playerPosition = char.HumanoidRootPart.Position
+            for _, g in ipairs(MapFolder:GetChildren()) do
+                if g.Name == "Generator" and g:FindFirstChild("Progress") and g.Progress.Value < 100 then
+                    local distance = (g.Main.Position - playerPosition).Magnitude
+                    if distance < closestDistance then
+                        closestDistance = distance
+                        closestGenerator = g
+                    end
+                end
+            end
+            if closestGenerator then
+                closestGenerator.Remotes.RE:FireServer()
+            end
+        end
+    end
+end
+
+local function generatorDoAll()
+    local function findGenerators()
+        local mapFolder = Workspace:FindFirstChild("Map")
+        local ingameMap = mapFolder and mapFolder:FindFirstChild("Ingame")
+        local map = ingameMap and ingameMap:FindFirstChild("Map")
+        local generators = {}
+        if map then
+            for _, gen in ipairs(map:GetChildren()) do
+                if gen.Name == "Generator" and gen:IsA("Model")
+                    and gen:FindFirstChild("Progress")
+                    and gen.Progress.Value < 100 then
+                    table.insert(generators, gen)
+                end
+            end
+        end
+        return generators
+    end
+
+    local character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+    local hrp = character:WaitForChild("HumanoidRootPart")
+    local lastPosition = hrp.CFrame
+
+    while true do
+        local generators = findGenerators()
+        if #generators == 0 then break end
+        for _, gen in ipairs(generators) do
+            if gen:FindFirstChild("Main") and gen:FindFirstChild("Remotes")
+                and gen.Remotes:FindFirstChild("RE") and gen.Remotes:FindFirstChild("RF") then
+                local genPos = gen.Positions and gen.Positions:FindFirstChild("Center") and gen.Positions.Center.Position or gen.Main.Position
+                hrp.CFrame = CFrame.new(genPos + Vector3.new(0, 0.5, 0))
+                task.wait(timebetweenpuzzles / 2)
+                local prompt = gen.Main:FindFirstChildOfClass("ProximityPrompt") or gen.Main:FindFirstChild("Prompt")
+                if prompt then fireproximityprompt(prompt, 1.5, false) end
+                for _ = 1, 6 do
+                    task.wait(2.5)
+                    gen.Remotes.RE:FireServer()
+                end
+                task.wait(timebetweenpuzzles / 5)
+                gen.Remotes.RF:InvokeServer("leave")
+            end
+        end
+    end
+    hrp.CFrame = lastPosition
+end
+
+-- ========================================
+-- INFINITE STAMINA (Goonsaken Hub Source)
+-- ========================================
+local function startInfiniteStamina()
+    task.spawn(function()
+        while infinitestamina do
+            pcall(function()
+                local Sprinting = ReplicatedStorage.Systems.Character.Game.Sprinting
+                local stamina = require(Sprinting)
+                stamina.StaminaLossDisabled = true
+            end)
+            task.wait(0.5)
+        end
+        pcall(function()
+            local Sprinting = ReplicatedStorage.Systems.Character.Game.Sprinting
+            local stamina = require(Sprinting)
+            stamina.StaminaLossDisabled = false
+        end)
+    end)
+end
+
+-- ========================================
+-- ANTI SLOWNESS (Goonsaken Hub Source)
+-- ========================================
+local multiplierNames = {
+    "FallSlowness", "Medkit", "BloxyColaItem",
+    "GuestBlocking", "BeheadAbility", "GuestChargeEnded"
+}
+
+RunService.Heartbeat:Connect(function()
+    if not AntiSlow then return end
+    local char = LocalPlayer.Character
+    if not char then return end
+    local speedMultipliers = char:FindFirstChild("SpeedMultipliers")
+    if not speedMultipliers then return end
+    for _, name in ipairs(multiplierNames) do
+        local mult = speedMultipliers:FindFirstChild(name)
+        if mult then mult.Value = 1 end
+    end
+end)
+
+-- ========================================
+-- INVISIBLE (Goonsaken Hub Source)
+-- ========================================
+local function startInvisible()
+    invisRunning = true
+    task.spawn(function()
+        while invisRunning do
+            local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+            local humanoid = char:FindFirstChildOfClass("Humanoid")
+            if humanoid then
+                local animator = humanoid:FindFirstChildOfClass("Animator") or Instance.new("Animator", humanoid)
+                if not animTrack or not animTrack.IsPlaying then
+                    local animation = Instance.new("Animation")
+                    animation.AnimationId = "rbxassetid://75804462760596"
+                    animTrack = animator:LoadAnimation(animation)
+                    animTrack.Looped = true
+                    animTrack:Play()
+                    animTrack:AdjustSpeed(0)
+                    if char:FindFirstChild("HumanoidRootPart") then
+                        char.HumanoidRootPart.Transparency = 0.4
+                    end
+                end
+            end
+            task.wait(0.5)
+        end
+    end)
+end
+
+local function stopInvisible()
+    invisRunning = false
+    if animTrack and animTrack.IsPlaying then
+        animTrack:Stop()
+        animTrack = nil
+    end
+    local char = LocalPlayer.Character
+    if char and char:FindFirstChild("HumanoidRootPart") then
+        char.HumanoidRootPart.Transparency = 1
+    end
+end
+
+-- ========================================
+-- FRONTFLIP (Goonsaken Hub Source)
+-- ========================================
+local FlipCooldown = false
+
+local function doFrontFlip()
+    if FlipCooldown then return end
+    FlipCooldown = true
+
+    local character = LocalPlayer.Character
+    local hrp = character and character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
+
+    if not hrp or not humanoid then FlipCooldown = false return end
+
+    local savedTracks = {}
+    if animator then
+        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+            savedTracks[#savedTracks + 1] = {track = track, time = track.TimePosition}
+            track:Stop(0)
+        end
+    end
+
+    humanoid:ChangeState(Enum.HumanoidStateType.Physics)
+    for _, s in ipairs({
+        Enum.HumanoidStateType.FallingDown,
+        Enum.HumanoidStateType.Freefall,
+        Enum.HumanoidStateType.Running,
+        Enum.HumanoidStateType.Seated,
+        Enum.HumanoidStateType.Climbing
+    }) do humanoid:SetStateEnabled(s, false) end
+
+    local duration = 0.45
+    local steps = 120
+    local startCFrame = hrp.CFrame
+    local forwardVector = startCFrame.LookVector
+    local upVector = Vector3.new(0, 1, 0)
+
+    task.spawn(function()
+        local startTime = tick()
+        for i = 1, steps do
+            local t = i / steps
+            local height = 4 * (t - t ^ 2) * 10
+            local nextPos = startCFrame.Position + forwardVector * (35 * t) + upVector * height
+            local rotation = startCFrame.Rotation * CFrame.Angles(-math.rad(i * (360 / steps)), 0, 0)
+            hrp.CFrame = CFrame.new(nextPos) * rotation
+            local waitTime = (duration / steps) * i - (tick() - startTime)
+            if waitTime > 0 then task.wait(waitTime) end
+        end
+
+        hrp.CFrame = CFrame.new(startCFrame.Position + forwardVector * 35) * startCFrame.Rotation
+        for _, s in ipairs({
+            Enum.HumanoidStateType.FallingDown,
+            Enum.HumanoidStateType.Freefall,
+            Enum.HumanoidStateType.Running,
+            Enum.HumanoidStateType.Seated,
+            Enum.HumanoidStateType.Climbing
+        }) do humanoid:SetStateEnabled(s, true) end
+        humanoid:ChangeState(Enum.HumanoidStateType.Running)
+
+        if animator then
+            for _, data in ipairs(savedTracks) do
+                data.track:Play()
+                data.track.TimePosition = data.time
+            end
+        end
+        task.wait(0.25)
+        FlipCooldown = false
+    end)
+end
+
+-- PC Keybind: P key
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if UserInputService:GetFocusedTextBox() then return end
+    if input.KeyCode == Enum.KeyCode.P then
+        doFrontFlip()
+    end
+end)
+
+-- ========================================
+-- ESP (Goonsaken Hub Source)
+-- ========================================
+local ESP = {}
+ESP.Enabled = false
+local allHighlights = {}
+local PLAYER_ESP_NAME = "ShadowESP_Player"
+local GENERATOR_ESP_NAME = "ShadowESP_Gen"
+local ITEM_ESP_NAME = "ShadowESP_Item"
+
+local COLOR_SURVIVOR = Color3.fromRGB(0, 255, 0)
+local COLOR_KILLER = Color3.fromRGB(255, 0, 0)
+local COLOR_GENERATOR = Color3.fromRGB(255, 255, 0)
+local COLOR_MEDKIT = Color3.fromRGB(0, 255, 100)
+local COLOR_COLA = Color3.fromRGB(0, 150, 255)
+
+local function setHighlightVisibility(highlight, visible)
+    if not highlight or not highlight.Parent then return end
+    highlight.FillTransparency = visible and 0.6 or 1
+    highlight.OutlineTransparency = visible and 0 or 1
+end
+
+local function applyPlayerESP(character, color)
+    if not character or not character:IsA("Model") then return end
+    if character == LocalPlayer.Character then return end
+    if character:FindFirstChild(PLAYER_ESP_NAME) then return end
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = PLAYER_ESP_NAME
+    highlight.FillColor = color
+    highlight.OutlineColor = Color3.new(1, 1, 1)
+    highlight.Adornee = character
+    highlight.Parent = character
+    setHighlightVisibility(highlight, ESP.Enabled)
+    allHighlights[highlight] = true
+
+    -- Nametag billboard
+    local head = character:FindFirstChild("Head")
+    if head and not head:FindFirstChild("ShadowESP_Billboard") then
+        local bb = Instance.new("BillboardGui", head)
+        bb.Name = "ShadowESP_Billboard"
+        bb.Size = UDim2.new(0, 100, 0, 30)
+        bb.StudsOffset = Vector3.new(0, 2.5, 0)
+        bb.AlwaysOnTop = true
+        bb.Enabled = ESP.Enabled
+        local tl = Instance.new("TextLabel", bb)
+        tl.Size = UDim2.new(1, 0, 1, 0)
+        tl.BackgroundTransparency = 1
+        tl.TextColor3 = color
+        tl.TextStrokeTransparency = 0
+        tl.TextStrokeColor3 = Color3.new(0, 0, 0)
+        tl.TextScaled = true
+        tl.Font = Enum.Font.SourceSansBold
+        tl.Text = character.Name
+    end
+end
+
+local function applyItemESP(tool)
+    if not tool:IsA("Tool") then return end
+    if tool:FindFirstChild(ITEM_ESP_NAME) then return end
+    local color
+    if tool.Name == "Medkit" then color = COLOR_MEDKIT
+    elseif tool.Name == "BloxyCola" or tool.Name == "Cola" then color = COLOR_COLA
+    else return end
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = ITEM_ESP_NAME
+    highlight.FillColor = color
+    highlight.OutlineColor = Color3.new(1, 1, 1)
+    highlight.Adornee = tool
+    highlight.Parent = tool
+    setHighlightVisibility(highlight, ESP.Enabled)
+    allHighlights[highlight] = true
+end
+
+local function applyGeneratorESP(gen)
+    if gen:FindFirstChild(GENERATOR_ESP_NAME) then return end
+    local highlight = Instance.new("Highlight")
+    highlight.Name = GENERATOR_ESP_NAME
+    highlight.FillColor = COLOR_GENERATOR
+    highlight.OutlineColor = Color3.new(1, 1, 1)
+    highlight.Adornee = gen
+    highlight.Parent = gen
+    setHighlightVisibility(highlight, ESP.Enabled)
+    allHighlights[highlight] = true
+end
+
+function ESP:SetEnabled(state)
+    self.Enabled = state
+    for highlight in pairs(allHighlights) do
+        setHighlightVisibility(highlight, state)
+    end
+    -- Toggle billboards
+    local playersFolder = workspace:FindFirstChild("Players")
+    if playersFolder then
+        for _, folder in pairs(playersFolder:GetChildren()) do
+            for _, char in pairs(folder:GetChildren()) do
+                local head = char:FindFirstChild("Head")
+                if head then
+                    local bb = head:FindFirstChild("ShadowESP_Billboard")
+                    if bb then bb.Enabled = state end
+                end
+            end
+        end
+    end
+end
+
+-- ESP loop
+task.spawn(function()
+    while task.wait(1) do
+        if not ESP.Enabled then continue end
+        local playersFolder = workspace:FindFirstChild("Players")
+        if playersFolder then
+            local survivors = playersFolder:FindFirstChild("Survivors")
+            if survivors then
+                for _, char in ipairs(survivors:GetChildren()) do
+                    applyPlayerESP(char, COLOR_SURVIVOR)
+                end
+            end
+            local killers = playersFolder:FindFirstChild("Killers")
+            if killers then
+                for _, char in ipairs(killers:GetChildren()) do
+                    applyPlayerESP(char, COLOR_KILLER)
+                end
+            end
+        end
+        -- Items
+        for _, obj in ipairs(workspace:GetDescendants()) do
+            if obj:IsA("Tool") then applyItemESP(obj) end
+        end
+        -- Generators
+        local map = workspace:FindFirstChild("Map")
+        local ingame = map and map:FindFirstChild("Ingame")
+        local mapFolder = ingame and ingame:FindFirstChild("Map")
+        if mapFolder then
+            for _, gen in ipairs(mapFolder:GetChildren()) do
+                if gen.Name == "Generator" and gen:IsA("Model") then
+                    applyGeneratorESP(gen)
+                end
+            end
+        end
+    end
+end)
+
+-- ========================================
+-- AIMBOT (Goonsaken Hub Source)
+-- ========================================
+local function enableAimbot()
+    local previousPos = nil
+    local deltaTime = 0.03
+    aimbotConnection = RunService.Heartbeat:Connect(function()
+        local char = LocalPlayer.Character
+        local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+        if not humanoid then return end
+
+        local flintlock = humanoid.Parent:FindFirstChild("Flintlock")
+        if flintlock and flintlock.Transparency == 0 then
+            local killersFolder = workspace:FindFirstChild("Players") and workspace.Players:FindFirstChild("Killers")
+            if not killersFolder then return end
+            for _, killerModel in pairs(killersFolder:GetChildren()) do
+                if killerModel:IsA("Model") and killerModel:FindFirstChild("HumanoidRootPart") then
+                    local hrp = killerModel.HumanoidRootPart
+                    local currentPos = hrp.Position
+                    local velocity = previousPos and (currentPos - previousPos) / deltaTime or Vector3.zero
+                    previousPos = currentPos
+                    local predictedPos = currentPos + velocity * timeAhead
+                    local rootPart = char:FindFirstChild("HumanoidRootPart")
+                    if rootPart then
+                        humanoid.AutoRotate = false
+                        rootPart.CFrame = CFrame.new(rootPart.Position, predictedPos)
+                    end
+                end
+            end
+        else
+            if humanoid then humanoid.AutoRotate = true end
+        end
+    end)
+end
+
+local function disableAimbot()
+    if aimbotConnection then
+        aimbotConnection:Disconnect()
+        aimbotConnection = nil
+    end
+    local char = LocalPlayer.Character
+    local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+    if humanoid then humanoid.AutoRotate = true end
+end
+
+-- ========================================
+-- VOID RUSH CONTROL (Goonsaken Hub Source)
+-- ========================================
+local function startVoidRush()
+    if isOverrideActive then return end
+    isOverrideActive = true
+    voidRushConnection = RunService.RenderStepped:Connect(function()
+        if not voidRushEnabled then return end
+        local char = LocalPlayer.Character
+        if not char then return end
+        local voidRushState = char:GetAttribute("VoidRushState")
+        if voidRushState == "Dashing" then
+            Humanoid.WalkSpeed = ORIGINAL_DASH_SPEED
+            Humanoid.AutoRotate = false
+            local direction = HumanoidRootPart.CFrame.LookVector
+            local horizontal = Vector3.new(direction.X, 0, direction.Z).Unit
+            Humanoid:Move(horizontal)
+        else
+            if isOverrideActive then
+                Humanoid.WalkSpeed = 16
+                Humanoid.AutoRotate = true
+                Humanoid:Move(Vector3.zero)
+            end
+        end
+    end)
+end
+
+local function stopVoidRush()
+    isOverrideActive = false
+    if voidRushConnection then
+        voidRushConnection:Disconnect()
+        voidRushConnection = nil
+    end
+    local humanoid = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+    if humanoid then
+        humanoid.WalkSpeed = 16
+        humanoid.AutoRotate = true
+    end
+end
+
+-- ========================================
+-- HITBOX MODIFIER (Goonsaken Hub Source)
+-- ========================================
+RunService.Heartbeat:Connect(function()
+    if not hitboxEnabled then return end
+    local playersFolder = workspace:FindFirstChild("Players")
+    if not playersFolder then return end
+    for _, folder in pairs(playersFolder:GetChildren()) do
+        for _, char in pairs(folder:GetChildren()) do
+            if char ~= LocalPlayer.Character then
+                local hrp = char:FindFirstChild("HumanoidRootPart")
+                if hrp then
+                    local dist = (hrp.Position - HumanoidRootPart.Position).Magnitude
+                    if dist <= MaxRange then
+                        hrp.Size = Vector3.new(10, 10, 10)
+                    end
+                end
+            end
+        end
+    end
+end)
+
+-- ========================================
+-- AUTO REJOIN ON KICK (Goonsaken Hub Source)
+-- ========================================
+local function enableAutoRejoin()
+    rejoinConnection = Players.LocalPlayer.OnTeleport:Connect(function(state)
+        if state == Enum.TeleportState.Failed then
+            TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+        end
+    end)
+    game:BindToClose(function()
+        if autoRejoin then
+            TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+        end
+    end)
+end
+
+-- ========================================
+-- AUTO DODGE / ULTRA INSTINCT
+-- ========================================
+local autoDodge = false
+local lastDodgeTime = 0
+local DODGE_COOLDOWN = 2
+
+RunService.Heartbeat:Connect(function()
+    if not autoDodge then return end
+    if tick() - lastDodgeTime < DODGE_COOLDOWN then return end
+    local char = LocalPlayer.Character
+    if not char then return end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    local killersFolder = workspace:FindFirstChild("Players") and workspace.Players:FindFirstChild("Killers")
+    if not killersFolder then return end
+
+    for _, killer in ipairs(killersFolder:GetChildren()) do
+        local khrp = killer:FindFirstChild("HumanoidRootPart")
+        if khrp then
+            local dist = (khrp.Position - hrp.Position).Magnitude
+            if dist < 8 then
+                lastDodgeTime = tick()
+                local awayDir = (hrp.Position - khrp.Position).Unit
+                hrp.CFrame = CFrame.new(hrp.Position + awayDir * 15)
+                Rayfield:Notify({
+                    Title = "Auto Dodge",
+                    Content = "Dodged killer!",
+                    Duration = 1,
+                    Image = 4483362458
+                })
+                break
+            end
+        end
+    end
+end)
+
+-- ========================================
+-- STATS TRACKER
+-- ========================================
+local statsEnabled = false
+local statsGui = nil
+
+local function createStatsGui()
+    if statsGui then statsGui:Destroy() end
+    statsGui = Instance.new("ScreenGui")
+    statsGui.Name = "ShadowStatsGui"
+    statsGui.ResetOnSpawn = false
+    statsGui.Parent = PlayerGui
+
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(0, 320, 0, 400)
+    frame.Position = UDim2.new(0, 10, 0.3, 0)
+    frame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+    frame.BackgroundTransparency = 0.2
+    frame.BorderSizePixel = 0
+    frame.Active = true
+    frame.Draggable = true
+    frame.Parent = statsGui
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 35)
+    title.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+    title.BorderSizePixel = 0
+    title.Text = "📊 Stats Tracker"
+    title.TextColor3 = Color3.new(1, 1, 1)
+    title.Font = Enum.Font.SourceSansBold
+    title.TextSize = 18
+    title.Parent = frame
+    Instance.new("UICorner", title).CornerRadius = UDim.new(0, 8)
+
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(1, -10, 1, -45)
+    scroll.Position = UDim2.new(0, 5, 0, 40)
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.BackgroundTransparency = 1
+    scroll.ScrollBarThickness = 4
+    scroll.Parent = frame
+
+    local layout = Instance.new("UIListLayout")
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Padding = UDim.new(0, 4)
+    layout.Parent = scroll
+
+    local function formatTime(seconds)
+        local h = math.floor(seconds / 3600)
+        local m = math.floor((seconds % 3600) / 60)
+        local s = seconds % 60
+        return string.format("%dh %02dm %02ds", h, m, s)
+    end
+
+    local function addPlayerRow(plr)
+        if plr == LocalPlayer then return end
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(1, -10, 0, 80)
+        btn.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+        btn.TextColor3 = Color3.new(1, 1, 1)
+        btn.Font = Enum.Font.SourceSans
+        btn.TextSize = 13
+        btn.TextWrapped = true
+        btn.TextXAlignment = Enum.TextXAlignment.Left
+        btn.Text = plr.Name .. "\nLoading stats..."
+        btn.Parent = scroll
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+        local padding = Instance.new("UIPadding", btn)
+        padding.PaddingLeft = UDim.new(0, 6)
+
+        RunService.RenderStepped:Connect(function()
+            if not plr:IsDescendantOf(Players) then btn:Destroy() return end
+            local stats = plr:FindFirstChild("PlayerData") and plr.PlayerData:FindFirstChild("Stats")
+            local general = stats and stats:FindFirstChild("General")
+            local killer = stats and stats:FindFirstChild("KillerStats")
+            local survivor = stats and stats:FindFirstChild("SurvivorStats")
+
+            local tp = general and general:FindFirstChild("TimePlayed")
+            local kw = killer and killer:FindFirstChild("KillerWins")
+            local sw = survivor and survivor:FindFirstChild("SurvivorWins")
+            local kills = killer and killer:FindFirstChild("Kills")
+
+            btn.Text = string.format(
+                "%s\n⏱ %s | 🔴 KW:%s | 🟢 SW:%s | ☠ K:%s",
+                plr.Name,
+                tp and formatTime(tp.Value) or "N/A",
+                kw and kw.Value or "N/A",
+                sw and sw.Value or "N/A",
+                kills and kills.Value or "N/A"
+            )
+        end)
+    end
+
+    for _, plr in ipairs(Players:GetPlayers()) do addPlayerRow(plr) end
+    Players.PlayerAdded:Connect(addPlayerRow)
+
+    RunService.RenderStepped:Connect(function()
+        scroll.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 10)
+    end)
+
+    return statsGui
+end
+
+-- ========================================
+-- TABS UI
+-- ========================================
+
+-- TAB 1: Auto Generator
+local GenTab = Window:CreateTab("Generator", 4483362458)
+GenTab:CreateSection("Auto Generator")
+
+GenTab:CreateToggle({
+    Name = "Auto Generator (Loop)",
+    CurrentValue = false,
+    Flag = "AutoGenLoop",
+    Callback = function(Value)
+        loopgen = Value
+        if Value then
+            task.spawn(triggerNearestGenerator)
+            Rayfield:Notify({ Title = "Auto Gen", Content = "Loop started!", Duration = 2, Image = 4483362458 })
+        end
+    end,
+})
+
+GenTab:CreateSlider({
+    Name = "Generator Speed",
+    Range = {1, 10},
+    Increment = 0.5,
+    Suffix = "s",
+    CurrentValue = 2.5,
+    Flag = "GenSpeed",
+    Callback = function(Value) timeforonegen = Value end,
+})
+
+GenTab:CreateButton({
+    Name = "Complete ALL Generators",
+    Callback = function()
+        task.spawn(generatorDoAll)
+        Rayfield:Notify({ Title = "Auto Gen", Content = "Completing all generators!", Duration = 3, Image = 4483362458 })
+    end,
+})
+
+-- TAB 2: Player
+local PlayerTab = Window:CreateTab("Player", 4483362458)
+PlayerTab:CreateSection("Stamina & Movement")
+
+PlayerTab:CreateToggle({
+    Name = "Infinite Stamina",
+    CurrentValue = false,
+    Flag = "InfStamina",
+    Callback = function(Value)
+        infinitestamina = Value
+        if Value then startInfiniteStamina() end
+        Rayfield:Notify({ Title = "Stamina", Content = Value and "Infinite Stamina ON" or "Stamina OFF", Duration = 2, Image = 4483362458 })
+    end,
+})
+
+PlayerTab:CreateToggle({
+    Name = "Anti Slowness",
+    CurrentValue = false,
+    Flag = "AntiSlow",
+    Callback = function(Value)
+        AntiSlow = Value
+        Rayfield:Notify({ Title = "Anti Slow", Content = Value and "Enabled" or "Disabled", Duration = 2, Image = 4483362458 })
+    end,
+})
+
+PlayerTab:CreateToggle({
+    Name = "Void Rush Control",
+    CurrentValue = false,
+    Flag = "VoidRush",
+    Callback = function(Value)
+        voidRushEnabled = Value
+        if Value then startVoidRush()
+        else stopVoidRush() end
+        Rayfield:Notify({ Title = "Void Rush", Content = Value and "Enabled" or "Disabled", Duration = 2, Image = 4483362458 })
+    end,
+})
+
+PlayerTab:CreateSection("Visuals & Tricks")
+
+PlayerTab:CreateToggle({
+    Name = "Invisible",
+    CurrentValue = false,
+    Flag = "Invis",
+    Callback = function(Value)
+        isInvisible = Value
+        if Value then startInvisible()
+        else stopInvisible() end
+        Rayfield:Notify({ Title = "Invisible", Content = Value and "Invisible ON (others can't see you)" or "Visible again", Duration = 3, Image = 4483362458 })
+    end,
+})
+
+PlayerTab:CreateButton({
+    Name = "Front Flip (PC: Press P)",
+    Callback = function()
+        doFrontFlip()
+    end,
+})
+
+-- TAB 3: Combat
+local CombatTab = Window:CreateTab("Combat", 4483362458)
+CombatTab:CreateSection("Aimbot & Dodge")
+
+CombatTab:CreateToggle({
+    Name = "Chance Aimbot",
+    CurrentValue = false,
+    Flag = "Aimbot",
+    Callback = function(Value)
+        if Value then enableAimbot()
+        else disableAimbot() end
+        Rayfield:Notify({ Title = "Aimbot", Content = Value and "Aimbot ON" or "Aimbot OFF", Duration = 2, Image = 4483362458 })
+    end,
+})
+
+CombatTab:CreateSlider({
+    Name = "Aimbot Prediction",
+    Range = {0.1, 2},
+    Increment = 0.1,
+    Suffix = "s",
+    CurrentValue = 0.2,
+    Flag = "AimbotPred",
+    Callback = function(Value) timeAhead = Value end,
+})
+
+CombatTab:CreateToggle({
+    Name = "Auto Dodge (Ultra Instinct)",
+    CurrentValue = false,
+    Flag = "AutoDodge",
+    Callback = function(Value)
+        autoDodge = Value
+        Rayfield:Notify({ Title = "Auto Dodge", Content = Value and "Ultra Instinct ON! Dodge range: 8 studs" or "Auto Dodge OFF", Duration = 3, Image = 4483362458 })
+    end,
+})
+
+CombatTab:CreateSection("Hitbox")
+
+CombatTab:CreateToggle({
+    Name = "Hitbox Modifier",
+    CurrentValue = false,
+    Flag = "Hitbox",
+    Callback = function(Value)
+        hitboxEnabled = Value
+        Rayfield:Notify({ Title = "Hitbox", Content = Value and "Hitbox expanded to 10x10" or "Hitbox normal", Duration = 2, Image = 4483362458 })
+    end,
+})
+
+CombatTab:CreateSlider({
+    Name = "Hitbox Detection Range",
+    Range = {10, 500},
+    Increment = 10,
+    Suffix = " studs",
+    CurrentValue = 120,
+    Flag = "HitboxRange",
+    Callback = function(Value) MaxRange = Value end,
+})
+
+-- TAB 4: ESP
+local ESPTab = Window:CreateTab("ESP", 4483362458)
+ESPTab:CreateSection("Highlights")
+
+ESPTab:CreateToggle({
+    Name = "Enable ESP (All)",
+    CurrentValue = false,
+    Flag = "ESPAll",
+    Callback = function(Value)
+        ESP:SetEnabled(Value)
+        Rayfield:Notify({ Title = "ESP", Content = Value and "ESP ON - Killers, Survivors, Items, Gens" or "ESP OFF", Duration = 3, Image = 4483362458 })
+    end,
+})
+
+ESPTab:CreateParagraph({
+    Title = "ESP Color Guide",
+    Content = "🔴 Red = Killers\n🟢 Green = Survivors\n🟡 Yellow = Generators\n💚 Light Green = Medkits\n🔵 Blue = BloxyCola"
+})
+
+-- TAB 5: Misc
+local MiscTab = Window:CreateTab("Misc", 4483362458)
+MiscTab:CreateSection("Utility")
+
+MiscTab:CreateToggle({
+    Name = "Auto Rejoin on Kick",
+    CurrentValue = false,
+    Flag = "AutoRejoin",
+    Callback = function(Value)
+        autoRejoin = Value
+        if Value then enableAutoRejoin() end
+        Rayfield:Notify({ Title = "Auto Rejoin", Content = Value and "Enabled" or "Disabled", Duration = 2, Image = 4483362458 })
+    end,
+})
+
+MiscTab:CreateToggle({
+    Name = "Stats Tracker",
+    CurrentValue = false,
+    Flag = "StatsTracker",
+    Callback = function(Value)
+        statsEnabled = Value
+        if Value then
+            statsGui = createStatsGui()
+            statsGui.Enabled = true
+        else
+            if statsGui then statsGui.Enabled = false end
+        end
+        Rayfield:Notify({ Title = "Stats Tracker", Content = Value and "Showing player stats" or "Stats hidden", Duration = 2, Image = 4483362458 })
+    end,
+})
+
+MiscTab:CreateButton({
+    Name = "Server Hop",
+    Callback = function()
+        local Http = game:GetService("HttpService")
+        local ok, data = pcall(function()
+            return Http:JSONDecode(game:HttpGet(
+                "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100"
+            ))
+        end)
+        if ok and data then
+            for _, v in pairs(data.data) do
+                if v.playing < v.maxPlayers and v.id ~= game.JobId then
+                    TeleportService:TeleportToPlaceInstance(game.PlaceId, v.id)
+                    return
+                end
+            end
+        end
+        Rayfield:Notify({ Title = "Server Hop", Content = "No servers found!", Duration = 3, Image = 4483362458 })
+    end,
+})
+
+MiscTab:CreateButton({
+    Name = "Rejoin Server",
+    Callback = function()
+        TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+    end,
+})
+
+MiscTab:CreateParagraph({
+    Title = "Mobile Guide",
+    Content = "All features work on mobile!\nFront Flip: Tap the button above\nPC: Press P key to flip\nDrag the UI window to move it"
+})
+
+-- LOADED
+Rayfield:Notify({
+    Title = "ShadowSaken Hub v2.0",
+    Content = "All features loaded! Mobile & PC ready 🔥",
+    Duration = 5,
+    Image = 4483362458
+})
+
+print("===========================================")
+print("ShadowSaken Hub v2.0 Loaded!")
+print("Source: Goonsaken Hub by NumanTF3")
+print("===========================================")
